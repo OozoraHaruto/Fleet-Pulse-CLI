@@ -3,6 +3,8 @@ package collector
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -24,6 +26,102 @@ type linuxMountStat struct {
 type linuxCPUStat struct {
 	total uint64
 	idle  uint64
+}
+
+type linuxTemperatureCandidate struct {
+	value    float64
+	priority int
+}
+
+func linuxCPUTemperature(hwmonRoot string, thermalRoot string) (float64, bool) {
+	candidates := linuxHwmonCPUTemperatures(hwmonRoot)
+	if len(candidates) == 0 {
+		candidates = linuxThermalZoneCPUTemperatures(thermalRoot)
+	}
+	if len(candidates) == 0 {
+		return 0, false
+	}
+	sort.SliceStable(candidates, func(i, j int) bool {
+		if candidates[i].priority != candidates[j].priority {
+			return candidates[i].priority > candidates[j].priority
+		}
+		return candidates[i].value > candidates[j].value
+	})
+	return candidates[0].value, true
+}
+
+func linuxHwmonCPUTemperatures(root string) []linuxTemperatureCandidate {
+	directories, err := filepath.Glob(filepath.Join(root, "hwmon*"))
+	if err != nil {
+		return nil
+	}
+	var candidates []linuxTemperatureCandidate
+	for _, directory := range directories {
+		name := linuxReadTrimmed(filepath.Join(directory, "name"))
+		if !linuxCPUTemperatureIdentity(name) {
+			continue
+		}
+		inputs, globErr := filepath.Glob(filepath.Join(directory, "temp*_input"))
+		if globErr != nil {
+			continue
+		}
+		for _, input := range inputs {
+			value, ok := linuxMillidegrees(input)
+			if !ok {
+				continue
+			}
+			prefix := strings.TrimSuffix(input, "_input")
+			label := linuxReadTrimmed(prefix + "_label")
+			priority := 1
+			lowerLabel := strings.ToLower(label)
+			switch {
+			case strings.Contains(lowerLabel, "package"), strings.Contains(lowerLabel, "tdie"), strings.Contains(lowerLabel, "cpu"):
+				priority = 3
+			case strings.Contains(lowerLabel, "tctl"):
+				priority = 2
+			}
+			candidates = append(candidates, linuxTemperatureCandidate{value: value, priority: priority})
+		}
+	}
+	return candidates
+}
+
+func linuxThermalZoneCPUTemperatures(root string) []linuxTemperatureCandidate {
+	directories, err := filepath.Glob(filepath.Join(root, "thermal_zone*"))
+	if err != nil {
+		return nil
+	}
+	var candidates []linuxTemperatureCandidate
+	for _, directory := range directories {
+		if !linuxCPUTemperatureIdentity(linuxReadTrimmed(filepath.Join(directory, "type"))) {
+			continue
+		}
+		if value, ok := linuxMillidegrees(filepath.Join(directory, "temp")); ok {
+			candidates = append(candidates, linuxTemperatureCandidate{value: value, priority: 1})
+		}
+	}
+	return candidates
+}
+
+func linuxCPUTemperatureIdentity(value string) bool {
+	value = strings.ToLower(value)
+	return strings.Contains(value, "cpu") || strings.Contains(value, "coretemp") || strings.Contains(value, "k10temp") || strings.Contains(value, "zenpower") || strings.Contains(value, "soc_thermal") || strings.Contains(value, "x86_pkg_temp")
+}
+
+func linuxMillidegrees(path string) (float64, bool) {
+	value, err := strconv.ParseFloat(linuxReadTrimmed(path), 64)
+	if err != nil || value < -100000 || value > 200000 {
+		return 0, false
+	}
+	return value / 1000, true
+}
+
+func linuxReadTrimmed(path string) string {
+	value, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(value))
 }
 
 func linuxCPUFromProcStat(firstOut []byte, secondOut []byte, coreCount int) (schema.CPUSection, error) {

@@ -9,6 +9,16 @@ import (
 	"github.com/haruto/fleetpulse/internal/schema"
 )
 
+func TestCPUSectionJSONIncludesNullTemperatureWhenUnavailable(t *testing.T) {
+	got, err := json.Marshal(schema.CPUSection{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), `"temperature_celsius":null`) {
+		t.Fatalf("CPU section JSON missing null temperature in %s", got)
+	}
+}
+
 func TestSnapshotJSONDistinguishesZeroFromUnavailable(t *testing.T) {
 	zero := 0.0
 	s := schema.Snapshot{
@@ -24,8 +34,9 @@ func TestSnapshotJSONDistinguishesZeroFromUnavailable(t *testing.T) {
 				Status: schema.StatusAvailable,
 				Scope:  schema.ScopeHost,
 			},
-			CoreCount:   8,
-			Utilization: &zero,
+			CoreCount:          8,
+			Utilization:        &zero,
+			TemperatureCelsius: &zero,
 		},
 		Memory: schema.MemorySection{
 			SectionStatus: schema.SectionStatus{
@@ -51,6 +62,7 @@ func TestSnapshotJSONDistinguishesZeroFromUnavailable(t *testing.T) {
 		`"schema_version":"v1"`,
 		`"hostname":"node-a"`,
 		`"utilization_percent":0`,
+		`"temperature_celsius":0`,
 		`"percent_used":0`,
 		`"gpu":{"status":"unsupported","scope":"unavailable"`,
 	}

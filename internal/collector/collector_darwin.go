@@ -34,18 +34,24 @@ var (
 func collectCPU(ctx context.Context) schema.CPUSection {
 	coreCount := runtime.NumCPU()
 	out, err := darwinCommand(ctx, "/usr/sbin/iostat", "-c", "2", "-w", "1")
+	var section schema.CPUSection
+	if err == nil {
+		section, err = darwinCPUFromIOStat(out, coreCount)
+	}
 	if err != nil {
-		return schema.CPUSection{
+		section = schema.CPUSection{
 			SectionStatus: schema.SectionStatus{Status: schema.StatusAvailable, Scope: schema.ScopeHost},
 			CoreCount:     coreCount,
 		}
 	}
-
-	section, err := darwinCPUFromIOStat(out, coreCount)
-	if err != nil {
-		return schema.CPUSection{
-			SectionStatus: schema.SectionStatus{Status: schema.StatusAvailable, Scope: schema.ScopeHost},
-			CoreCount:     coreCount,
+	if os.Geteuid() == 0 {
+		powerCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		name, args := darwinCPUTemperatureCommand()
+		if powerOut, powerErr := darwinCommand(powerCtx, name, args...); powerErr == nil {
+			if temperature, ok := darwinCPUTemperatureFromPowermetrics(powerOut); ok {
+				section.TemperatureCelsius = &temperature
+			}
 		}
 	}
 	return section

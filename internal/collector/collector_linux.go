@@ -34,13 +34,22 @@ func collectCPU(ctx context.Context) schema.CPUSection {
 	if err != nil {
 		return linuxCPUFallback(coreCount)
 	}
+	linuxApplyCPUTemperature(&section)
 	return section
 }
 
 func linuxCPUFallback(coreCount int) schema.CPUSection {
-	return schema.CPUSection{
+	section := schema.CPUSection{
 		SectionStatus: schema.SectionStatus{Status: schema.StatusAvailable, Scope: schema.ScopeHost},
 		CoreCount:     coreCount,
+	}
+	linuxApplyCPUTemperature(&section)
+	return section
+}
+
+func linuxApplyCPUTemperature(section *schema.CPUSection) {
+	if temperature, ok := linuxCPUTemperature("/sys/class/hwmon", "/sys/class/thermal"); ok {
+		section.TemperatureCelsius = &temperature
 	}
 }
 

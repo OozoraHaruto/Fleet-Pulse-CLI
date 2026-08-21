@@ -1,6 +1,8 @@
 package collector
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/haruto/fleetpulse/internal/schema"
@@ -117,6 +119,75 @@ func TestLinuxCPUFromProcStatRejectsMissingAggregateLine(t *testing.T) {
 	}
 }
 
+func TestLinuxCPUTemperaturePrefersPackageSensor(t *testing.T) {
+	root := t.TempDir()
+	hwmonRoot := filepath.Join(root, "hwmon")
+	thermalRoot := filepath.Join(root, "thermal")
+	writeLinuxTemperatureFile(t, filepath.Join(hwmonRoot, "hwmon0", "name"), "coretemp\n")
+	writeLinuxTemperatureFile(t, filepath.Join(hwmonRoot, "hwmon0", "temp1_label"), "Core 0\n")
+	writeLinuxTemperatureFile(t, filepath.Join(hwmonRoot, "hwmon0", "temp1_input"), "48000\n")
+	writeLinuxTemperatureFile(t, filepath.Join(hwmonRoot, "hwmon0", "temp2_label"), "Package id 0\n")
+	writeLinuxTemperatureFile(t, filepath.Join(hwmonRoot, "hwmon0", "temp2_input"), "52500\n")
+
+	temperature, ok := linuxCPUTemperature(hwmonRoot, thermalRoot)
+
+	if !ok {
+		t.Fatal("linuxCPUTemperature returned ok=false")
+	}
+	if temperature != 52.5 {
+		t.Fatalf("linuxCPUTemperature = %v, want 52.5", temperature)
+	}
+}
+
+func TestLinuxCPUTemperaturePrefersDieOverHotterControlSensor(t *testing.T) {
+	root := t.TempDir()
+	hwmonRoot := filepath.Join(root, "hwmon")
+	thermalRoot := filepath.Join(root, "thermal")
+	writeLinuxTemperatureFile(t, filepath.Join(hwmonRoot, "hwmon0", "name"), "k10temp\n")
+	writeLinuxTemperatureFile(t, filepath.Join(hwmonRoot, "hwmon0", "temp1_label"), "Tctl\n")
+	writeLinuxTemperatureFile(t, filepath.Join(hwmonRoot, "hwmon0", "temp1_input"), "70000\n")
+	writeLinuxTemperatureFile(t, filepath.Join(hwmonRoot, "hwmon0", "temp2_label"), "Tdie\n")
+	writeLinuxTemperatureFile(t, filepath.Join(hwmonRoot, "hwmon0", "temp2_input"), "55000\n")
+
+	temperature, ok := linuxCPUTemperature(hwmonRoot, thermalRoot)
+
+	if !ok {
+		t.Fatal("linuxCPUTemperature returned ok=false")
+	}
+	if temperature != 55 {
+		t.Fatalf("linuxCPUTemperature = %v, want 55", temperature)
+	}
+}
+
+func TestLinuxCPUTemperatureFallsBackToCPUThermalZone(t *testing.T) {
+	root := t.TempDir()
+	hwmonRoot := filepath.Join(root, "hwmon")
+	thermalRoot := filepath.Join(root, "thermal")
+	writeLinuxTemperatureFile(t, filepath.Join(thermalRoot, "thermal_zone0", "type"), "cpu-thermal\n")
+	writeLinuxTemperatureFile(t, filepath.Join(thermalRoot, "thermal_zone0", "temp"), "46750\n")
+
+	temperature, ok := linuxCPUTemperature(hwmonRoot, thermalRoot)
+
+	if !ok {
+		t.Fatal("linuxCPUTemperature returned ok=false")
+	}
+	if temperature != 46.75 {
+		t.Fatalf("linuxCPUTemperature = %v, want 46.75", temperature)
+	}
+}
+
+func TestLinuxCPUTemperatureRejectsUnidentifiedSensors(t *testing.T) {
+	root := t.TempDir()
+	hwmonRoot := filepath.Join(root, "hwmon")
+	thermalRoot := filepath.Join(root, "thermal")
+	writeLinuxTemperatureFile(t, filepath.Join(hwmonRoot, "hwmon0", "name"), "nvme\n")
+	writeLinuxTemperatureFile(t, filepath.Join(hwmonRoot, "hwmon0", "temp1_input"), "41000\n")
+
+	if temperature, ok := linuxCPUTemperature(hwmonRoot, thermalRoot); ok {
+		t.Fatalf("linuxCPUTemperature = %v, true, want unavailable", temperature)
+	}
+}
+
 func TestLinuxSystemFromProcReturnsUptimeAndLoad(t *testing.T) {
 	section, err := linuxSystemFromProc([]byte("12345.67 8910.11\n"), []byte("0.42 1.25 2.50 1/234 5678\n"))
 
@@ -177,6 +248,16 @@ func TestLinuxVolumeFromStatSkipsPseudoMounts(t *testing.T) {
 		availableBlocks: 0,
 	}); ok {
 		t.Fatal("linuxVolumeFromStat returned proc pseudo mount")
+	}
+}
+
+func writeLinuxTemperatureFile(t *testing.T, path string, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatalf("MkdirAll(%q) returned error: %v", filepath.Dir(path), err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatalf("WriteFile(%q) returned error: %v", path, err)
 	}
 }
 

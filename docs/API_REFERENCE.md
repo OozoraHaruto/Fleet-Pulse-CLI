@@ -30,6 +30,18 @@ Each metric section includes:
 
 Zero values remain distinct from unavailable values because nullable numeric fields are encoded as JSON `null` when not known.
 
+## CPU Fields
+
+The `cpu` section reports CPU identity, capacity, utilization, and temperature:
+
+- `model`: CPU model when available.
+- `core_count`: logical CPU count.
+- `utilization_percent`: aggregate CPU utilization, or `null` when unavailable.
+- `per_core_utilization_percent`: per-core utilization when available.
+- `temperature_celsius`: CPU package or die temperature in degrees Celsius, or `null` when the operating system, firmware, permissions, or container configuration does not expose it.
+
+Linux reads CPU-labeled hardware-monitoring or thermal-zone sensors. macOS uses `powermetrics` when FleetPulse runs as root. Windows uses the ACPI thermal-zone CIM provider when firmware exposes it.
+
 ## Memory Fields
 
 The `memory` section reports host memory byte counters and utilization:

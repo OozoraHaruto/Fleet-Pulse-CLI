@@ -8,7 +8,7 @@ The project currently includes the core agent, API contract, authentication/conf
 
 - Read-only HTTP API for health and telemetry.
 - Stable v1 JSON schema with explicit availability states.
-- CPU, memory, disk, disk health, GPU, uptime, and load sections.
+- CPU utilization and temperature, memory, disk, disk health, GPU, uptime, and load sections.
 - Host/container scope labeling for metrics.
 - Bearer-token authentication for network-exposed deployments.
 - Protected token file provisioning, show, and rotation.

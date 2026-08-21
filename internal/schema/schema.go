@@ -68,6 +68,7 @@ type CPUSection struct {
 	CoreCount          int       `json:"core_count"`
 	Utilization        *float64  `json:"utilization_percent"`
 	PerCoreUtilization []float64 `json:"per_core_utilization_percent,omitempty"`
+	TemperatureCelsius *float64  `json:"temperature_celsius"`
 }
 
 type MemorySection struct {
