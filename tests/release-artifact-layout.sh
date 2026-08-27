@@ -3,7 +3,7 @@ set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 tmp_dir="$(mktemp -d)"
-trap 'rm -rf "$tmp_dir"' EXIT
+trap 'chmod -R u+w "$tmp_dir" 2>/dev/null || true; rm -rf "$tmp_dir"' EXIT
 
 export RELEASE_VERSION=v0.0.0-test
 export GITHUB_SHA=0000000000000000000000000000000000000000
@@ -50,6 +50,7 @@ check_unix_archive() {
   require_entry "$contents" "$package/fleetpulse"
   require_entry "$contents" "$package/install.sh"
   require_entry "$contents" "$package/uninstall.sh"
+  require_entry "$contents" "$package/update-helper.sh"
   require_entry "$contents" "$package/$service_entry"
   require_entry "$contents" "$package/docs/INSTALLATION.md"
 
@@ -58,6 +59,7 @@ check_unix_archive() {
   reject_prefix "$contents" "$package/macos/"
   reject_prefix "$contents" "$package/windows/"
   reject_prefix "$contents" "$package/docs/superpowers/"
+  reject_prefix "$contents" "$package/update-helper.ps1"
 }
 
 check_windows_archive() {
@@ -77,6 +79,7 @@ check_windows_archive() {
   require_entry "$contents" "$package/fleetpulse.exe"
   require_entry "$contents" "$package/install.ps1"
   require_entry "$contents" "$package/uninstall.ps1"
+  require_entry "$contents" "$package/update-helper.ps1"
   require_entry "$contents" "$package/docs/INSTALLATION.md"
 
   reject_prefix "$contents" "$package/packaging/"
@@ -84,6 +87,7 @@ check_windows_archive() {
   reject_prefix "$contents" "$package/macos/"
   reject_prefix "$contents" "$package/windows/"
   reject_prefix "$contents" "$package/docs/superpowers/"
+  reject_prefix "$contents" "$package/update-helper.sh"
 }
 
 check_unix_archive linux amd64 linux fleetpulse.service

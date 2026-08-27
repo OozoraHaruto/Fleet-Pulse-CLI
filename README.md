@@ -133,6 +133,23 @@ fleetpulse diagnose -config /etc/fleetpulse/fleetpulse.json
 
 Diagnostics report config paths, bind safety, collector settings, schema version, release metadata, and token-file presence. Token values are not printed.
 
+## Updating
+
+Update an existing native install to the latest stable release:
+
+```sh
+fleetpulse update
+```
+
+Install an exact version or prerelease:
+
+```sh
+fleetpulse update --version v1.2.3
+fleetpulse update --version v1.3.0-rc.1
+```
+
+Skip the confirmation prompt with `--yes`. The command resolves the release, verifies the SHA-256 checksum, retains the previous binary as `<target>.old`, and rolls back automatically if verification or service restart fails. Docker deployments are updated by pulling and redeploying the image, not with `update`. See [docs/UPGRADE_ROLLBACK.md](docs/UPGRADE_ROLLBACK.md).
+
 ## Installation
 
 Install the latest Linux or macOS release from GitHub:

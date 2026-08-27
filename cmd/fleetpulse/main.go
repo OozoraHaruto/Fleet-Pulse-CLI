@@ -1,17 +1,24 @@
 package main
 
 import (
+	"bufio"
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
 
 	"github.com/haruto/fleetpulse/internal/api"
 	"github.com/haruto/fleetpulse/internal/collector"
 	"github.com/haruto/fleetpulse/internal/config"
 	"github.com/haruto/fleetpulse/internal/token"
+	"github.com/haruto/fleetpulse/internal/update"
 )
 
 var (
@@ -19,12 +26,14 @@ var (
 	commit  = "unknown"
 )
 
+const releaseRepository = "OozoraHaruto/Fleet-Pulse-CLI"
+
 const startupBanner = `   ____ __           __   ___         __
   / __// /___  ___  / /_ / _ \ __ __ / /___ ___
  / _/ / // -_)/ -_)/ __// ___// // // /(_-</ -_)
 /_/  /_/ \__/ \__/ \__//_/    \_,_//_//___/\__/  %s
 Fleet telemetry agent
-https://github.com/haruto/fleetpulse
+https://github.com/OozoraHaruto/Fleet-Pulse-CLI
 ______________________________________/\/\________
                                       \/  \/
 `
@@ -34,6 +43,23 @@ func main() {
 }
 
 func run(args []string, stdout io.Writer, stderr io.Writer) int {
+	return runWithDependencies(args, stdout, stderr, commandDependencies{build: currentBuildInfo()})
+}
+
+type commandDependencies struct {
+	stdin          io.Reader
+	build          buildInfo
+	updates        updateOperations
+	executablePath string
+}
+
+type updateOperations interface {
+	Inspect(context.Context, update.Request) (update.Inspection, error)
+	Stage(context.Context, update.Inspection) (update.Prepared, error)
+	Launch(update.Prepared) error
+}
+
+func runWithDependencies(args []string, stdout io.Writer, stderr io.Writer, deps commandDependencies) int {
 	if len(args) == 0 || isFlag(args[0]) {
 		return runServe(args, stdout, stderr)
 	}
@@ -47,10 +73,155 @@ func run(args []string, stdout io.Writer, stderr io.Writer) int {
 		return runDiagnose(args[1:], stdout, stderr)
 	case "config":
 		return runConfig(args[1:], stdout, stderr)
+	case "version":
+		return runVersion(args[1:], stdout, stderr, deps.build)
+	case "update":
+		return runUpdate(args[1:], stdout, stderr, deps)
 	default:
 		fmt.Fprintf(stderr, "unknown command %q\n", args[0])
 		return 2
 	}
+}
+
+type buildInfo struct {
+	Version string
+	Commit  string
+	GOOS    string
+	GOARCH  string
+}
+
+func currentBuildInfo() buildInfo {
+	return buildInfo{
+		Version: version,
+		Commit:  commit,
+		GOOS:    runtime.GOOS,
+		GOARCH:  runtime.GOARCH,
+	}
+}
+
+func runVersion(args []string, stdout io.Writer, stderr io.Writer, build buildInfo) int {
+	if len(args) != 0 {
+		fmt.Fprintln(stderr, "version command does not accept arguments")
+		return 2
+	}
+	fmt.Fprintf(stdout, "FleetPulse %s\n", build.Version)
+	fmt.Fprintf(stdout, "Commit: %s\n", build.Commit)
+	fmt.Fprintf(stdout, "Platform: %s/%s\n", build.GOOS, build.GOARCH)
+	return 0
+}
+
+func runUpdate(args []string, stdout io.Writer, stderr io.Writer, deps commandDependencies) int {
+	if deps.stdin == nil {
+		deps.stdin = os.Stdin
+	}
+	if deps.updates == nil {
+		deps.updates = productionUpdates(stderr)
+		if deps.executablePath == "" {
+			deps.executablePath = resolveExecutablePath()
+		}
+	}
+
+	flagSet := flag.NewFlagSet("update", flag.ContinueOnError)
+	flagSet.SetOutput(stderr)
+	requestedVersion := flagSet.String("version", "", "exact release tag to update to")
+	confirm := flagSet.Bool("yes", false, "confirm the update without prompting")
+	if err := flagSet.Parse(args); err != nil {
+		return 2
+	}
+	if flagSet.NArg() != 0 {
+		fmt.Fprintln(stderr, "update command does not accept positional arguments")
+		return 2
+	}
+
+	request := update.Request{
+		CurrentVersion:   deps.build.Version,
+		CurrentCommit:    deps.build.Commit,
+		GOOS:             deps.build.GOOS,
+		GOARCH:           deps.build.GOARCH,
+		RequestedVersion: *requestedVersion,
+		ExecutablePath:   deps.executablePath,
+	}
+	if request.RequestedVersion != "" {
+		if err := update.ValidateReleaseTag(request.RequestedVersion); err != nil {
+			fmt.Fprintf(stderr, "invalid release version %q: %v\n", request.RequestedVersion, err)
+			return 2
+		}
+	}
+
+	ctx := context.Background()
+	inspection, err := deps.updates.Inspect(ctx, request)
+	if err != nil {
+		fmt.Fprintf(stderr, "update failed: %v\n", err)
+		return 1
+	}
+
+	fmt.Fprintf(stdout, "Current: %s (%s)\n", inspection.Request.CurrentVersion, inspection.Request.CurrentCommit)
+	fmt.Fprintf(stdout, "Latest: %s\n", inspection.Release.Tag)
+	fmt.Fprintf(stdout, "Platform: %s/%s\n", inspection.Request.GOOS, inspection.Request.GOARCH)
+	fmt.Fprintf(stdout, "Installation: %s\n", inspection.Installation.Mode)
+	fmt.Fprintf(stdout, "Target: %s\n", inspection.Installation.TargetPath)
+
+	if inspection.AlreadyCurrent {
+		fmt.Fprintln(stdout, "Already up to date")
+		return 0
+	}
+	if !inspection.Comparable {
+		fmt.Fprintf(stdout, "Current version %q is not a comparable semantic version\n", inspection.Request.CurrentVersion)
+	}
+
+	if !*confirm {
+		fmt.Fprint(stdout, "Proceed with update? [y/N] ")
+		line, err := bufio.NewReader(deps.stdin).ReadString('\n')
+		answer := strings.ToLower(strings.TrimSpace(line))
+		if err != nil || (answer != "y" && answer != "yes") {
+			fmt.Fprintln(stdout, "Update cancelled")
+			return 0
+		}
+	}
+
+	prepared, err := deps.updates.Stage(ctx, inspection)
+	if err != nil {
+		fmt.Fprintf(stderr, "update failed: %v\n", err)
+		return 1
+	}
+	fmt.Fprintln(stdout, "Downloaded release archive")
+	fmt.Fprintln(stdout, "Verified SHA-256 checksum")
+	fmt.Fprintf(stdout, "Prepared FleetPulse %s\n", inspection.Release.Tag)
+
+	if err := deps.updates.Launch(prepared); err != nil {
+		fmt.Fprintf(stderr, "update failed: %v\n", err)
+		return 1
+	}
+	fmt.Fprintln(stdout, "Update helper started; waiting for this process to exit")
+	return 0
+}
+
+func productionUpdates(stderr io.Writer) updateOperations {
+	client := update.NewClient(&http.Client{Timeout: 30 * time.Second}, releaseRepository, os.Getenv("GITHUB_TOKEN"))
+	var reporterMutex sync.Mutex
+	launcher := &update.Launcher{
+		GOOS:    runtime.GOOS,
+		Command: update.NewExecCommand,
+		Reporter: func(err error) {
+			reporterMutex.Lock()
+			defer reporterMutex.Unlock()
+			fmt.Fprintf(stderr, "update helper: %v\n", err)
+		},
+	}
+	return update.Manager{
+		Client:   client,
+		Probe:    update.DefaultProbe(),
+		Launcher: launcher,
+		AssetURL: update.AssetURL,
+	}
+}
+
+func resolveExecutablePath() string {
+	path, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	return path
 }
 
 func runServe(args []string, stdout io.Writer, stderr io.Writer) int {

@@ -105,14 +105,21 @@ jobs:
           bash -n scripts/resolve-release-version.sh
           bash -n packaging/linux/install.sh
           bash -n packaging/linux/uninstall.sh
+          bash -n packaging/linux/update-helper.sh
           bash -n packaging/macos/install.sh
           bash -n packaging/macos/uninstall.sh
+          bash -n packaging/macos/update-helper.sh
+          bash tests/update-helper-linux.sh
+          bash tests/update-helper-macos.sh
+          bash tests/update-helper-windows-static.sh
 
       - name: Check PowerShell scripts
         shell: pwsh
         run: |
           [scriptblock]::Create((Get-Content packaging/windows/install.ps1 -Raw)) | Out-Null
           [scriptblock]::Create((Get-Content packaging/windows/uninstall.ps1 -Raw)) | Out-Null
+          [scriptblock]::Create((Get-Content packaging/windows/update-helper.ps1 -Raw)) | Out-Null
+          [scriptblock]::Create((Get-Content tests/update-helper-windows.ps1 -Raw)) | Out-Null
 
       - name: Check release artifact layout
         run: bash tests/release-artifact-layout.sh
@@ -136,6 +143,24 @@ jobs:
 
       - name: Check GitHub Actions warnings
         run: bash tests/github-actions-warnings.sh
+
+  windows-helper:
+    name: Windows helper tests
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Check PowerShell scripts
+        shell: pwsh
+        run: |
+          [scriptblock]::Create((Get-Content packaging/windows/install.ps1 -Raw)) | Out-Null
+          [scriptblock]::Create((Get-Content packaging/windows/uninstall.ps1 -Raw)) | Out-Null
+          [scriptblock]::Create((Get-Content packaging/windows/update-helper.ps1 -Raw)) | Out-Null
+
+      - name: Run Windows update helper tests
+        shell: pwsh
+        run: pwsh -NoProfile -File tests/update-helper-windows.ps1
 
   docker-checks:
     name: Docker build check ${{ matrix.docker_target }}

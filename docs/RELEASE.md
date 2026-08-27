@@ -14,7 +14,7 @@ FleetPulse uses semantic versioning.
 Each release should include:
 
 - Native binaries.
-- Platform-specific packaging scripts and service templates at the archive root.
+- Platform-specific packaging scripts, service templates, and the platform apply helper (`update-helper.sh` on Linux/macOS, `update-helper.ps1` on Windows) at the archive root.
 - Operator documentation, excluding internal `docs/superpowers` planning artifacts.
 - Docker image or image digest for the standard and GPU-tooling variants.
 - SHA-256 checksum file.

@@ -47,6 +47,15 @@ mkdir -p "$package_dir"
       exit 1
       ;;
   esac
+
+  case "$ARTIFACT_OS" in
+    linux | macos)
+      test -x "$package_dir/update-helper.sh"
+      ;;
+    windows)
+      test -f "$package_dir/update-helper.ps1"
+      ;;
+  esac
 )
 
 if [ "$GOOS" = "windows" ]; then

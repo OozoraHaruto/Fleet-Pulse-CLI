@@ -7,8 +7,29 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-sc.exe stop $ServiceName | Out-Null 2>$null
-sc.exe delete $ServiceName | Out-Null 2>$null
+function ConvertTo-CmdLineArg($value) {
+  return '"' + ($value -replace '"', '""') + '"'
+}
+
+function Invoke-NativeDiscard($filePath, $arguments) {
+  $quotedArgs = foreach ($a in $arguments) { ConvertTo-CmdLineArg $a }
+  $cmdLine = "`"$filePath`" $($quotedArgs -join ' ')"
+  $psi = [System.Diagnostics.ProcessStartInfo]::new()
+  $psi.FileName = "cmd.exe"
+  $psi.Arguments = "/s /c `"$cmdLine`""
+  $psi.RedirectStandardOutput = $true
+  $psi.RedirectStandardError = $true
+  $psi.UseShellExecute = $false
+  $psi.CreateNoWindow = $true
+  $proc = [System.Diagnostics.Process]::new()
+  $proc.StartInfo = $psi
+  [void]$proc.Start()
+  $proc.StandardOutput.ReadToEnd() | Out-Null
+  $proc.WaitForExit()
+}
+
+Invoke-NativeDiscard "sc.exe" @('stop', $ServiceName)
+Invoke-NativeDiscard "sc.exe" @('delete', $ServiceName)
 Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $InstallDir "fleetpulse.exe")
 
 if ($Purge) {
