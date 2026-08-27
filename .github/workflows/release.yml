@@ -190,6 +190,7 @@ jobs:
       - metadata
       - checks
       - docker-checks
+      - windows-helper
     strategy:
       fail-fast: false
       matrix:
@@ -244,6 +245,7 @@ jobs:
       - metadata
       - checks
       - docker-checks
+      - windows-helper
     strategy:
       fail-fast: false
       matrix:
@@ -291,6 +293,7 @@ jobs:
       - metadata
       - checks
       - docker-checks
+      - windows-helper
       - release
       - docker
     steps:
@@ -300,7 +303,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
         run: |
-          if gh release view "$RELEASE_VERSION" >/dev/null 2>&1; then
+          existing=$(gh release view "$RELEASE_VERSION" --json isPrerelease -q '.isPrerelease' 2>/dev/null || echo "false")
+          if [ "$existing" = "true" ]; then
             gh release delete "$RELEASE_VERSION" --yes
           fi
 
